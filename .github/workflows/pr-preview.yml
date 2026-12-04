@@ -1,0 +1,39 @@
+name: Vista previa de LOCO
+
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loco-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    name: LOCO preview (Chromium)
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv python install 3.12
+      - name: Construir la vista previa de escritorio de este commit
+        run: uv run --no-project --python 3.12 python desktop/build.py build/pr-preview (Get-Content VERSION -Raw).Trim()
+      - name: Instalar Playwright y Chromium
+        working-directory: tests/e2e
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx --no-install playwright install chromium
+      - name: Probar la conexión desde la interfaz de la vista previa
+        working-directory: tests/e2e
+        run: npm test
