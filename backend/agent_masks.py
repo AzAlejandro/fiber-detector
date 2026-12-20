@@ -115,14 +115,18 @@ def load_support(mask_id, image_id, project_id, photo):
         return np.asarray(raster) > 0
 
 
-@router.get('')
-def list_masks(image_id: str, project_id: str):
+def masks_for(image_id, project_id, root):
     masks = []
-    for path in ROOT.glob('*/mask.json'):
+    for path in root.glob('*/mask.json'):
         meta = json.loads(path.read_text(encoding='utf8'))
         if meta['project_id'] == project_id and meta['image_id'] == image_id:
             masks.append(meta)
     return sorted(masks, key=lambda m: m['created_at'], reverse=True)
+
+
+@router.get('')
+def list_masks(image_id: str, project_id: str):
+    return masks_for(image_id, project_id, ROOT)
 
 
 @router.get('/{mask_id}/layers/{layer}')

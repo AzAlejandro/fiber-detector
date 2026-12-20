@@ -1,3 +1,5 @@
+import os
+import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -65,7 +67,8 @@ def connection():
     ready = all(path.is_file() for path in (GUIDES / 'SKILL.md', GUIDES / 'references/herramientas.md', REVIEW_GUIDE))
     return dict(application='LOCO Detector', version=version_file.read_text().strip() if version_file.exists() else 'desarrollo',
                 protocol=1, engine='ok', skill='loco-inicio' if ready else None, ready=ready,
-                active_project_id=list_projects()['active_project_id'], agent_model=selected_agent_model())
+                active_project_id=list_projects()['active_project_id'], agent_model=selected_agent_model(),
+                desktop=os.environ.get('LOCO_DESKTOP') == '1', platform=sys.platform)
 
 
 @router.get('/guide', response_class=PlainTextResponse)

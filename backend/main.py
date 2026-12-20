@@ -22,6 +22,7 @@ from PIL import Image
 from .assist_models import router as assist_models_router
 from .agent_mode import router as agent_router
 from .distribution import router as distribution_router
+from .agent_flow import router as agent_flow_router
 from .agent_views import router as agent_views_router, view_info
 from .agent_worklist import follow as follow_agent_circles
 from .agent_masks import router as agent_masks_router
@@ -86,6 +87,7 @@ app.add_middleware(
 app.include_router(diameter_research_router)
 app.include_router(agent_router)
 app.include_router(distribution_router)
+app.include_router(agent_flow_router)
 app.include_router(agent_views_router)
 app.include_router(agent_masks_router)
 app.include_router(agent_training_router)

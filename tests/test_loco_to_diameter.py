@@ -6,6 +6,8 @@ converted to diameter research points and that the 'replace' action works.
 
 from __future__ import annotations
 
+import json
+
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
@@ -184,6 +186,67 @@ def _setup(tmp_path, monkeypatch) -> tuple[TestClient, str, str]:
     assert r.status_code == 200, r.text
     iid = r.json()['payload']['image_id']
     return c, sid, iid
+
+
+def test_agent_contacts_can_be_the_first_editor_action(tmp_path, monkeypatch):
+    from backend import agent_mode
+
+    client, sid, iid = _setup(tmp_path, monkeypatch)
+    rid = 'c' * 32
+    monkeypatch.setattr(agent_mode, 'ROOT', tmp_path / 'agent')
+    args = dict(session_id=sid, image_id=iid, agent_run=rid)
+    base = '/api/diameter-research'
+    marking = f'{base}/agent-editor/{rid}/contacts'
+    points = [dict(x=x, y=y) for x, y in [(74, 64), (64, 74), (54, 64), (64, 54)]]
+    reviewed = [dict(x=p['x'] - 32, y=p['y']) for p in points]
+    action = dict(session_id=sid, image_id=iid, contacts={f'agent_{rid}_1': points})
+    assert client.post(marking, json=action).status_code == 404
+    manifest = agent_mode.ROOT / rid / 'resultado.json'
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps(dict(image_id=iid, circles=[
+        dict(id=1, x=64, y=64, radius_px=10), dict(id=2, x=32, y=64, radius_px=10),
+    ], edge_review={'circles': {'2': {'points': reviewed}}})), encoding='utf8')
+
+    def load():
+        response = client.get(f'{base}/points/load', params=args)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert client.post(marking, json={**action, 'session_id': 'invalid'}).status_code == 400
+    assert client.post(marking, json={**action, 'image_id': 'other-image'}).status_code == 400
+    assert load()['found'] is False
+    invalid = client.post(marking, json={**action, 'contacts': {'unknown': points}})
+    assert invalid.status_code == 200 and invalid.json()['marked'] == 0
+    assert load()['found'] is False
+
+    response = client.post(marking, json=action)
+    assert response.status_code == 200, response.text
+    assert response.json()['marked'] == 1
+    saved = load()
+    assert saved['found'] is True
+    assert [circle['agent_contacts'] for circle in saved['geometry']['circles']] == [points, reviewed]
+
+
+def test_agent_points_load_distinguishes_a_cleared_editor(tmp_path, monkeypatch):
+    from backend.diameter_research import api
+
+    client, sid, iid = _setup(tmp_path, monkeypatch)
+    rid = 'd' * 32
+    monkeypatch.setattr(api, 'agent_result', lambda _: dict(image_id=iid, circles=[
+        dict(id=1, x=64, y=64, radius_px=10, source='manual'),
+    ]))
+    args = dict(session_id=sid, image_id=iid, agent_run=rid)
+    base = '/api/diameter-research'
+    assert client.get(f'{base}/points/load', params=args).json()['found'] is False
+    assert client.post(f'{base}/points/update', json={**args, 'action': 'clear'}).status_code == 200
+    contacts = [dict(x=x, y=y) for x, y in [(74, 64), (64, 74), (54, 64), (64, 54)]]
+    response = client.post(f'{base}/agent-editor/{rid}/contacts', json={
+        **args, 'contacts': {f'agent_{rid}_1': contacts},
+    })
+    assert response.status_code == 200 and response.json()['marked'] == 0
+    loaded = client.get(f'{base}/points/load', params=args).json()
+    assert loaded['found'] is True
+    assert loaded['points'] == [] and loaded['geometry']['circles'] == []
 
 
 def test_points_replace_action_clears_and_sets(tmp_path, monkeypatch) -> None:

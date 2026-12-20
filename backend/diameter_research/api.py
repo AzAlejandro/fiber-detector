@@ -3771,6 +3771,7 @@ def _sync_agent_geometry(run_id, run, contacts, line=None, remove=False, remove_
     added_center = False
     if not state['found'] or manual_ids != previous:
         circles = geometry['circles']
+        reviewed = (run.get('edge_review') or {}).get('circles') or {}
         removed = {f'agent_{run_id}_{i}' for i in previous - manual_ids}
         for c in list(circles):
             if c['geometry_id'] in removed:
@@ -3782,9 +3783,13 @@ def _sync_agent_geometry(run_id, run, contacts, line=None, remove=False, remove_
             if state['found'] and c['id'] not in manual_ids - previous:
                 continue
             center = dict(x=c['x'], y=c['y'])
+            circle_id = str(c['id'])
+            saved_contacts = drp.normalize_circle_contacts(
+                (reviewed.get(circle_id) or {}).get('points'), center, c['radius_px'],
+            )
             circles.append(dict(center=center, radius=c['radius_px'], type='valid',
-                geometry_id=f"agent_{run_id}_{c['id']}", agent_contacts=[
-                    p.model_dump() for p in contacts.get(str(c['id']), [])]))
+                geometry_id=f'agent_{run_id}_{circle_id}', agent_contacts=saved_contacts or [
+                    p.model_dump() for p in contacts.get(circle_id, [])]))
             points.append(center)
         geometry['circle_active_idx'] = min(max(0, geometry['circle_active_idx']), len(circles) - 1)
     if line:
@@ -3825,18 +3830,25 @@ def _sync_agent_geometry(run_id, run, contacts, line=None, remove=False, remove_
 @router.post('/agent-editor/{run_id}/contacts')
 @_serialize_point_edit
 def mark_agent_contacts(run_id: str, req: AgentEditorReq):
-    """Fill missing perimeter contacts on the latest saved geometry."""
+    """Fill missing perimeter contacts on the latest editor geometry."""
     sess = _require_active_image(req.session_id, req.image_id)
-    key = _editor_key(req.image_id, run_id)
+    run = agent_result(run_id)
+    if run['image_id'] != req.image_id:
+        raise HTTPException(422, 'La ejecución pertenece a otra imagen.')
+    key = 'agent_editor_' + run_id
     state = drp.load_points(key)
-    if not state.get('found'):
-        raise HTTPException(404, 'Abre primero el editor de esta ejecución.')
+    requested = {gid: [p.model_dump() for p in points] for gid, points in req.contacts.items()}
+    if not state['found'] and any(
+        drp.normalize_circle_contacts(requested.get(f"agent_{run_id}_{c['id']}"), c, c['radius_px'])
+        for c in run['circles']
+    ):
+        state = _sync_agent_geometry(run_id, run, {})
     added = 0
     for circle in state['geometry']['circles']:
-        points = req.contacts.get(circle['geometry_id'])
+        points = requested.get(circle['geometry_id'])
         if circle.get('agent_contacts') or not points:
             continue
-        contacts = drp.normalize_circle_contacts([p.model_dump() for p in points], circle['center'], circle['radius'])
+        contacts = drp.normalize_circle_contacts(points, circle['center'], circle['radius'])
         if contacts:
             circle['agent_contacts'] = contacts
             added += 1
@@ -3988,7 +4000,10 @@ def points_circle_batch(req: CircleBatchReq) -> dict[str, Any]:
 def points_load(session_id: str, image_id: str, agent_run: str = '') -> dict[str, Any]:
     sess = _require_active_image(session_id, image_id)
     payload = drp.load_points(_editor_key(image_id, agent_run))
-    return _points_response(sess, payload)
+    response = _points_response(sess, payload)
+    if agent_run:
+        response['found'] = payload['found']
+    return response
 
 
 @router.get('/points/counts')
