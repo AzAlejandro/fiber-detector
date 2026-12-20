@@ -10,6 +10,18 @@ Pedido de ejemplo: **«Instala LOCO desde github.com/AzAlejandro/fiber-detector 
 
 ## Conectar un agente
 
+Abre **Modo agente → Flujo del agente** y elige **Hermes**, **Codex** u **Otro cliente local**. Pulsa **Comprobar motor**. Cuando el diagnóstico devuelve `ready=true`, LOCO muestra la versión y el proyecto activo. La comprobación de Configuración también es un diagnóstico del motor. El cliente sigue sin verificar hasta que confirme un código desde su propio entorno.
+
+Sigue las instrucciones que muestra LOCO para tu instalación.
+
+- **Hermes.** En la edición de escritorio de Windows o macOS, copia el comando de registro MCP y ejecútalo en el equipo de LOCO. El pedido de prueba llama a `mcp_loco_conexion_loco` y luego consulta `mcp_loco_guia_loco`.
+- **Codex.** Usa el comando de registro MCP que muestra la pestaña o el de Codex CLI indicado más abajo. El pedido llama a `conexion_loco` con el código y luego consulta `guia_loco`.
+- **Otro cliente local.** Si admite MCP, usa el transporte `stdio` y coloca el ejecutable y los argumentos de la receta en los campos de tu cliente.
+
+Para un cliente que accede por HTTP, sigue el pedido de **API**. Cuando la pestaña muestre el selector de método, elige **API** e indica la URL HTTP o HTTPS de esta misma instancia accesible desde el cliente. Si solo aparece la receta de API, usa la dirección que indica la interfaz o su equivalente accesible desde el cliente. En otro equipo, Docker o WSL, `127.0.0.1` apunta al entorno del cliente. El pedido comprueba `ready=true`, confirma el código mediante `POST` y después consulta la guía.
+
+Pulsa **Generar prueba** y **Copiar prueba para el agente**. Pega el pedido en un chat nuevo del cliente elegido. Regresa a LOCO y espera la respuesta o pulsa **Verificar respuesta**. Tras recibir la confirmación de un código vigente, la pestaña muestra **Conector verificado en esta sesión**. Si el código es inválido o ha caducado, el cliente sigue sin verificar. Genera otra prueba si la anterior venció.
+
 Cuando alguien pida «instala LOCO y comprueba la conexión», registra el conector que admita su agente local en esa misma instalación y ejecuta la comprobación. Para «actualiza LOCO», lee primero `guia_mantenimiento_loco` si el conector está disponible, anota la versión y el proyecto, y ejecuta el actualizador desde una terminal local. Reconecta el cliente tras el reinicio y comprueba que devuelve el mismo proyecto y la versión prevista.
 
 Un agente con acceso al equipo puede leer `GET /api/agent/guide` en la misma dirección y usar la API local. Para un cliente con MCP local, registra LOCO una sola vez con transporte **stdio**. En Codex CLI:

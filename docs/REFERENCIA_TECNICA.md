@@ -105,10 +105,32 @@ La API corre por defecto en `http://127.0.0.1:8011`. En Docker se publica en el 
 
 | Método | Ruta | Uso |
 |---|---|---|
-| GET | `/api/agent/connection` | Consultar la conexión, el proyecto activo y el modelo para nuevos agentes. |
+| GET | `/api/agent/connection` | Diagnosticar el motor y consultar el proyecto activo y el modelo para nuevos agentes. `ready=true` corresponde al motor. |
 | GET | `/api/agent/guide` | Leer las instrucciones de trabajo. Con `review=true` devuelve la guía de revisión. |
 | POST | `/api/agent/images/import` | Importar una imagen. Con `project_id` e `independent_copy=true` crea una copia para ese ensayo. |
 | GET | `/api/agent/worklist` | Consultar el trabajo guardado por proyecto e imagen. |
+
+#### Flujo del agente
+
+| Método | Ruta | Entrada y respuesta |
+|---|---|---|
+| GET | `/api/agent/flow` | Consulta con `project_id` e `image_id`. Devuelve `project_id`, `image_id`, `image`, `saved` y `activity`, con `Cache-Control: no-store`. |
+| POST | `/api/agent/flow/activity` | Recibe un evento JSON para el par `project_id` e `image_id`. Devuelve `{"token": "…"}`. |
+| POST | `/api/agent/flow/check` | Genera una prueba sin campos de entrada. Devuelve `201` con `{"code": "…"}`. |
+| GET | `/api/agent/flow/check/{code}` | Lee `{"verified": false}` o `{"verified": true}` para un código vigente. |
+| POST | `/api/agent/flow/check/{code}` | Marca un código vigente como verificado y devuelve `{"verified": true}`. |
+
+**Resumen guardado.** `project_id` admite de 1 a 160 caracteres e `image_id` admite de 1 a 160 letras ASCII, dígitos, guiones o guiones bajos. En el resumen y en el registro de actividad se exige el ID exacto de biblioteca, pertenencia al proyecto y una copia `image.png` guardada. Si cualquiera falta, la API responde `404`. `image` contiene `name`, `width`, `height` y `overview_url`. `saved` contiene `scale` (`valor_por_px` y `unidad`, o `null`), `scribbles` (recuentos disponibles `n_fg`, `n_halo`, `n_bg`), `mask_id`, `mask_source`, `run_id`, `circles` y `counts` (estados presentes entre `marcar_bordes`, `medir`, `revisar`, `registrar` y `registrados`). Usa la última ejecución guardada del par y su máscara enlazada si está disponible. Cuando no hay ejecución, puede mostrar la máscara más reciente del par. Si la imagen pertenece a varios proyectos, omite los trazos del borrador compartido y usa los recuentos de la máscara seleccionada cuando existen. [Ámbito y resumen en el backend](../backend/agent_flow.py#L40-L46), [composición de la respuesta](../backend/agent_flow.py#L84-L109), [lectura de resultados guardados](../backend/agent_worklist.py#L131-L181).
+
+**Actividad reportada.** El JSON exige `project_id`, `image_id`, `stage` y `state`. `stage` admite `image`, `calibration`, `scribbles`, `mask`, `circles`, `edges`, `diameters` y `analysis`. `state` admite `running`, `done` y `failed`. `inputs` es opcional, por defecto `[]`, y admite hasta nueve entradas entre `overview`, `crop`, `scale`, `skill`, `targets`, `mask`, `circles`, `contacts` y `measurements`. `token` es opcional y, si se envía como cadena, debe tener 32 caracteres hexadecimales en minúscula. Se rechazan campos extra. [Modelo del evento](../backend/agent_flow.py#L15-L37).
+
+Inicia con `state=running` sin token. Los eventos posteriores necesitan el token devuelto y un seguimiento vigente en `running` para el mismo par. Un inicio cuando ya hay uno en curso, un intento de cierre sin token o una actualización con un token que no corresponde a un seguimiento en curso devuelven `409`. Cada evento aceptado renueva el TTL a 180 segundos. `done` y `failed` cierran el seguimiento, aunque el último estado sigue visible hasta vencer o ser reemplazado. La lectura devuelve `activity=null` si no hay actividad vigente. Si la hay, contiene `stage`, `state`, `inputs` e `inputs_by_stage`. Los insumos se acumulan sin duplicados por etapa durante el seguimiento. La actividad vive en memoria del proceso, con un máximo de 256 pares y expulsión del menos recientemente actualizado. La evidencia guardada se lee de los resultados de LOCO. [Registro y caducidad de actividad](../backend/agent_flow.py#L49-L81).
+
+**Prueba de conexión.** Cada código tiene 32 caracteres hexadecimales en minúscula y vence 300 segundos después de generarse. Un `POST` válido puede repetirse hasta el vencimiento y conserva la expiración original. Un formato inválido devuelve `422`. Un código vencido, desconocido o expulsado devuelve `404`. Las rutas de la prueba envían `Cache-Control: no-store`. Se conservan hasta 128 códigos en la memoria del proceso, con expulsión por orden de creación. El ámbito es la instancia que generó el código, sin vínculo con proyecto, imagen o proveedor. La prueba confirma que el cliente llegó a esa instancia. [Creación y confirmación en el backend](../backend/agent_flow.py#L112-L139).
+
+**Compatibilidad del puente MCP.** `conexion_loco()` conserva el diagnóstico de `/api/agent/connection`. Con `codigo`, obtiene primero el diagnóstico, valida el formato y confirma mediante `POST` solo si `ready` es verdadero. Si ese `POST` falla, el puente propaga el error HTTP. La herramienta devuelve el diagnóstico del motor y la UI lee `verified` por separado. Para las rutas nuevas, `flujo_loco` admite `POST /api/agent/flow/activity` y envía `parametros` como JSON. El resumen y los endpoints de la prueba quedan fuera de su lista de rutas admitidas. Se puede leer el resumen por HTTP y los clientes que solo usan el diagnóstico o consultan los resultados guardados pueden seguir haciéndolo sin emitir eventos. [Diagnóstico y confirmación en el puente](../desktop/bridge.py#L19-L28), [rutas permitidas y transporte](../desktop/bridge.py#L60-L82).
+
+**Comportamiento de la interfaz.** La UI distingue el diagnóstico de la confirmación, sondea el código y muestra la verificación cuando recibe `verified: true`. Para el resumen consulta el par seleccionado y comprueba que los IDs de la respuesta coincidan. El sondeo espera tres segundos después de cada lectura. Si falla una lectura del resumen, la interfaz marca los datos como desactualizados, oculta la actividad en vivo y deshabilita la apertura de etapas hasta volver a leer. El estado guardado de una etapa se deriva de `saved`. `activity` se muestra como información reportada por el cliente. [Diagnóstico y sondeo del código](../frontend/src/components/AgentFlow.jsx#L113-L175), [lectura del resumen y apertura](../frontend/src/components/AgentFlow.jsx#L342-L422), [intervalo de sondeo](../frontend/src/agentFlow.mjs#L36-L57), [estados e insumos de la interfaz](../frontend/src/agentFlow.mjs#L73-L131), [destinos con contexto guardado](../frontend/src/App.jsx#L9397-L9455).
 
 ### Session & Image
 
