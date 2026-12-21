@@ -169,6 +169,29 @@ export async function importForFlow(postForm, sessionId, projectId, file) {
   return payload.image_id
 }
 
+const imageNameOrder = new Intl.Collator('es', { numeric: true, sensitivity: 'base' })
+
+const foldSearchText = text => text.trim().toLocaleLowerCase('es')
+  .normalize('NFD').replace(/\p{M}/gu, '')
+
+export function visibleImages(images, query, order) {
+  const term = foldSearchText(query)
+  if (!term && order === 'original') return images
+  const matches = images.filter(({ image_id, image_name }) =>
+    !term || foldSearchText(image_name || image_id).includes(term) || foldSearchText(image_id).includes(term)
+  )
+
+  if (order === 'asc' || order === 'desc') {
+    const direction = order === 'asc' ? 1 : -1
+    matches.sort((a, b) => direction * imageNameOrder.compare(
+      a.image_name || a.image_id,
+      b.image_name || b.image_id
+    ))
+  }
+
+  return matches
+}
+
 export function flowPrompt(projectId, imageId) {
   return `En LOCO, procesa la imagen guardada con ID ${JSON.stringify(imageId)} del proyecto ${JSON.stringify(projectId)}. No la reimportes. Lee la guía de LOCO y reporta el avance de cada etapa en Flujo del agente; guarda y verifica en Análisis.`
 }
