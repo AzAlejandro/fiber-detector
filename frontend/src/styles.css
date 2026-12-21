@@ -549,6 +549,19 @@ kbd { border: 1px solid var(--line); border-radius: var(--ep-radius-xs); backgro
   overflow-wrap: anywhere;
 }
 .agent-flow-side { min-width: 0; display: grid; gap: var(--ep-space-4); }
+.image-picker, .image-picker__toolbar {
+  display: grid;
+  gap: var(--ep-space-2, 8px);
+  min-width: 0;
+}
+.image-picker__toolbar {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+.image-picker .field { min-width: 0; margin: 0; }
+.image-picker__search { grid-column: 1 / -1; }
+.image-picker__clear { min-width: 0; padding-inline: 4px; }
+.image-picker__status { color: var(--muted); font-size: 13px; }
 .agent-flow-steps { list-style: decimal; padding-inline-start: 2rem; }
 .agent-flow-steps > li {
   margin-block: 0 .75rem;

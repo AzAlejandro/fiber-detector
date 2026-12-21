@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { API_BASE, apiGet, apiPost } from '../api'
-import { agentSetup, flowPrompt, inputLabels, stagesFor, startFlowPolling } from '../agentFlow.mjs'
+import { agentSetup, flowPrompt, inputLabels, stagesFor, startFlowPolling, visibleImages } from '../agentFlow.mjs'
 
 const EMPTY_IMAGES = []
 
@@ -249,6 +249,58 @@ export function AgentConnectionGuide() {
   </section>
 }
 
+function ImageFilters({ query, onQuery, order, onOrder, disabled, total, count }) {
+  const search = useRef(null)
+  if (total === 0) {
+    return <span role="status" className="image-picker__status">0 de 0 imágenes</span>
+  }
+
+  return (
+    <>
+      <div className="image-picker__toolbar">
+        <label className="field image-picker__search">
+          <span>Buscar imágenes</span>
+          <input
+            ref={search}
+            type="search"
+            placeholder="Nombre o ID"
+            value={query}
+            onChange={event => onQuery(event.currentTarget.value)}
+            disabled={disabled}
+          />
+        </label>
+        <label className="field">
+          <span>Ordenar imágenes</span>
+          <select
+            value={order}
+            onChange={event => onOrder(event.currentTarget.value)}
+            disabled={disabled}
+          >
+            <option value="original">Orden original</option>
+            <option value="asc">Nombre A-Z</option>
+            <option value="desc">Nombre Z-A</option>
+          </select>
+        </label>
+        <button
+          className="image-picker__clear"
+          type="button"
+          onClick={() => {
+            onQuery('')
+            search.current?.focus()
+          }}
+          disabled={disabled || !query}
+        >
+          Limpiar búsqueda
+        </button>
+      </div>
+      <div className="image-picker__status" role="status">
+        {count === 0 && 'Sin coincidencias · '}
+        {count} de {total} {total === 1 ? 'imagen' : 'imágenes'}
+      </div>
+    </>
+  )
+}
+
 export default function AgentFlow({ project, images = EMPTY_IMAGES, libraryRequestId = 0, activeImageId, onImport, onOpenProject, onOpenStage }) {
   const projectId = project?.project_id
   const [provisionalImport, setProvisionalImport] = useState(null)
@@ -265,11 +317,19 @@ export default function AgentFlow({ project, images = EMPTY_IMAGES, libraryReque
     available.push({ image_id: imageId, image_name: imageId })
   }
   const [selected, setSelected] = useState(() => available.some(im => im.image_id === activeImageId) ? activeImageId : '')
+  const [query, setQuery] = useState('')
+  const [order, setOrder] = useState('original')
   const [file, setFile] = useState(null)
   const [busy, setBusy] = useState(false)
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState('')
-  const selectedId = available.some(im => im.image_id === selected) ? selected : ''
+  const selectedImage = available.find(im => im.image_id === selected)
+  const selectedId = selectedImage?.image_id || ''
+
+  const total = available.length
+  const matches = visibleImages(available, query, order)
+  const outside = selectedImage && !matches.includes(selectedImage) ? selectedImage : null
+  const imageControlsDisabled = total === 0 || busy || opening
 
   async function upload(event) {
     event.preventDefault()
@@ -280,6 +340,7 @@ export default function AgentFlow({ project, images = EMPTY_IMAGES, libraryReque
       const confirmedImport = await onImport(file, projectId)
       setProvisionalImport(confirmedImport)
       setSelected(confirmedImport.imageId)
+      setQuery('')
       setFile(null)
     } catch (err) {
       setError(`No se pudo importar: ${err.message}`)
@@ -297,12 +358,36 @@ export default function AgentFlow({ project, images = EMPTY_IMAGES, libraryReque
           <h3>2. Elige la imagen</h3>
           {projectId ? <p>Proyecto: {project.name || projectId}</p>
             : <button type="button" onClick={onOpenProject}>Elegir proyecto</button>}
-          <label className="field">Imagen guardada
-            <select disabled={!available.length || busy || opening} value={selectedId} onChange={e => setSelected(e.target.value)}>
-              <option value="">Selecciona una imagen</option>
-              {available.map(im => <option key={im.image_id} value={im.image_id}>{im.image_name}</option>)}
-            </select>
-          </label>
+          <div className="image-picker">
+            {projectId && <ImageFilters
+              query={query}
+              onQuery={setQuery}
+              order={order}
+              onOrder={setOrder}
+              disabled={imageControlsDisabled}
+              total={total}
+              count={matches.length}
+            />}
+            <label className="field">Imagen guardada
+              <select
+                value={selectedId}
+                onChange={e => setSelected(e.target.value)}
+                disabled={imageControlsDisabled}
+              >
+                <option value="">Selecciona una imagen</option>
+                {outside && (
+                  <option value={outside.image_id}>
+                    {outside.image_name || outside.image_id} (fuera del filtro)
+                  </option>
+                )}
+                {matches.map(image => (
+                  <option key={image.image_id} value={image.image_id}>
+                    {image.image_name || image.image_id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <form onSubmit={upload}>
             <label className="field">Archivo de imagen
               <input type="file" accept=".tif,.tiff,.png,.jpg,.jpeg,.bmp" disabled={!projectId || busy || opening}
