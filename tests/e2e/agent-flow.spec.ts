@@ -415,6 +415,24 @@ test('Archivo y pedido', async ({ page, request }) => {
   await expect(flow(page).getByText(`Proyecto: ${current.name}`, { exact: true })).toBeVisible()
   await picker(page).selectOption(initial.id)
   await expect(reading(page)).toHaveText(`ID: ${initial.id}`)
+  // El POST devuelve la foto antes de que LOCO termine de preparar el editor.
+  // En caso de fallo, informar solo de las lecturas conocidas, sin IDs ni cuerpos.
+  const started = Date.now()
+  const reads: string[] = []
+  const endpoints = new Set([
+    '/api/results/list',
+    '/api/diameter-research/points/load',
+    '/api/diameter-research/loco-dataset/circles/load',
+    '/api/diameter-research/results/list',
+    '/api/diameter-research/calibration/load',
+    '/api/diameter-research/validation/cases',
+  ])
+  const trackOpening = (response: import('@playwright/test').Response) => {
+    const url = new URL(response.url())
+    if (url.origin !== origin || !endpoints.has(url.pathname) || url.searchParams.get('image_id') !== initial.id) return
+    reads.push(`${url.pathname} ${response.status()} +${Date.now() - started}ms`)
+  }
+  page.on('response', trackOpening)
   const load = nextPost(libraryLoadPath)
   await open(page, 'Trazos').click()
   const loaded = await load
@@ -466,6 +484,21 @@ test('Archivo y pedido', async ({ page, request }) => {
     return { ...draft, positions }
   }
 
+  const activeEditor = editorTab.and(page.locator('.active'))
+  const openingError = flow(page).getByRole('alert').filter({ hasText: /^No se pudo abrir la etapa Trazos/ })
+  try {
+    await activeEditor.or(openingError).first().waitFor({ state: 'visible', timeout: 15_000 })
+    if (await openingError.isVisible()) throw new Error('LOCO indicó que no pudo abrir Trazos.')
+  } catch (error) {
+    console.error('Apertura de Trazos', {
+      elapsedMs: Date.now() - started,
+      loading: await open(page, 'Trazos').isDisabled({ timeout: 500 }).catch(() => null),
+      reads,
+    })
+    throw error
+  } finally {
+    page.off('response', trackOpening)
+  }
   await expectInitialEditor()
   const fiber = await paintAndSave(/^Fibra\b/, 1 / 3)
   expect(fiber.n_fg).toBeGreaterThan(0)
