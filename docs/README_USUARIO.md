@@ -2,13 +2,20 @@
 
 Esta version permite ejecutar LOCO Detector sin instalar Python, Node ni dependencias manualmente.
 
-## Procesar imÃ¡genes con el agente
+## Procesar imágenes con el agente
 
-Con el proyecto abierto, adjunta los archivos y escribe **Â«ProcÃ©same estas dos imÃ¡genes en LOCOÂ»**. El agente usa el proyecto activo, continÃºa desde lo guardado y entrega los diÃ¡metros en AnÃ¡lisis. Para trabajar solo en una etapa, basta con decir **Â«Mide los diÃ¡metros de estos cÃ­rculosÂ»**. Para consultar mediciones existentes, di **Â«MuÃ©strame los diÃ¡metrosÂ»**.
+1. Abre **Modo agente → Flujo del agente** con el proyecto activo. Elige una **Imagen guardada** de ese proyecto o selecciona un archivo y pulsa **Cargar imagen**.
+2. Pulsa **Copiar pedido para el agente** y pégalo en el chat de un cliente con acceso a LOCO. El pedido identifica la imagen guardada y el proyecto para continuar desde esa copia. [Conectar un agente](INSTALAR_ACTUALIZAR.md#conectar-un-agente)
+3. Vuelve a **Sigue el proceso** para consultar la evidencia guardada de cada etapa, desde la imagen y su escala hasta las mediciones registradas en Análisis. La lista se actualiza mientras la pestaña está abierta y también muestra la actividad reciente que el agente haya reportado.
+4. Pulsa **Abrir** en la etapa que quieras revisar. LOCO abre la vista con el contexto guardado de esa imagen. **Abrir Diámetros** requiere una ejecución guardada y **Abrir Análisis** requiere mediciones registradas.
 
-Para repetir una prueba desde cero, indÃ­calo en la peticiÃ³n. Cada subagente procesa su propia copia y entrega sus imÃ¡genes para revisiÃ³n. En la comparaciÃ³n de tokens se distinguen entrada nueva, entrada en cachÃ© y salida. El trabajo compartido de coordinaciÃ³n se informa aparte. [Instrucciones del agente](../AGENTS.md)
+LOCO no inicia chats ni expone el razonamiento interno del agente. Cargar una imagen la guarda en el proyecto. El procesamiento empieza con el pedido que envías desde el cliente.
 
-Al importar una imagen nueva, el agente usa el mismo tamaÃ±o de trabajo que Scribble: hasta 900 pÃ­xeles en el lado mayor, manteniendo la proporciÃ³n. El archivo original se conserva. Al reabrir una imagen guardada, LOCO usa las dimensiones que ya tiene en la biblioteca. Para esas imÃ¡genes, la vista general del agente puede reducirse a 1024 pÃ­xeles y el zoom permite revisar el detalle de la copia guardada. Las marcas y la calibraciÃ³n usan pÃ­xeles de esa copia.
+También puedes adjuntar archivos en el chat y escribir **«Procésame estas dos imágenes en LOCO»**. Para trabajar en una etapa concreta, pide **«Mide los diámetros de estos círculos»**. Para consultar mediciones existentes, di **«Muéstrame los diámetros»**.
+
+Para repetir una prueba desde cero, indícalo en la petición. Cada subagente procesa su propia copia y entrega sus imágenes para revisión. En la comparación de tokens se distinguen entrada nueva, entrada en caché y salida. El trabajo compartido de coordinación se informa aparte. [Instrucciones del agente](../AGENTS.md)
+
+Al importar una imagen nueva, el agente usa el mismo tamaño de trabajo que Scribble, hasta 900 píxeles en el lado mayor y manteniendo la proporción. El archivo original se conserva. Al reabrir una imagen guardada, LOCO usa las dimensiones que ya tiene en la biblioteca. Para esas imágenes, la vista general del agente puede reducirse a 1024 píxeles y el zoom permite revisar el detalle de la copia guardada. Las marcas y la calibración usan píxeles de esa copia.
 
 ## Instalación de escritorio
 

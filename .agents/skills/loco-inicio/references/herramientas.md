@@ -2,6 +2,24 @@
 
 Usa la API de la instancia conectada (5181 en escritorio, habitualmente 8011 en desarrollo). Comprueba `GET /api/agent/connection`. Por MCP, `conexion_loco`, `guia_loco`, `importar_imagen`, `ver_imagen` y `flujo_loco` dan acceso al motor local. Filtra las respuestas antes de mostrarlas al agente.
 
+## Seguimiento en Flujo del agente
+
+Reporta actividad solo si el pedido solicita seguimiento, para el proyecto y el ID de biblioteca de tu imagen. Por MCP:
+
+```python
+flujo_loco(metodo="POST", ruta="/api/agent/flow/activity", parametros={"project_id":"demo","image_id":"ID","stage":"scribbles","state":"running","inputs":["overview","skill"]})
+```
+
+Por API directa usa `POST /api/agent/flow/activity` con el mismo JSON de `parametros`.
+
+- `stage`: `image`, `calibration`, `scribbles`, `mask`, `circles`, `edges`, `diameters`, `analysis`.
+- `inputs`: `overview`, `crop`, `scale`, `skill`, `targets`, `mask`, `circles`, `contacts`, `measurements`. Son valores **ya leídos con éxito en esa etapa**, no lo que se pretende leer. No envíes prompts, binarios, coordenadas ni razonamiento privado.
+- Inicia con `state="running"` sin `token` y conserva el `token` devuelto. Inclúyelo en las actualizaciones de etapa e insumos y en el cierre con `state="done"` o `state="failed"`. Por API directa usa los mismos campos JSON.
+- `done` indica que terminó el pedido, no que se guardaron resultados. Guarda y verifica la evidencia con las herramientas habituales.
+- Si recibes 409, no tomes el control de otra sesión ni reinicies sin token para eludir el conflicto. No reenvíes por cuenta de otro subagente.
+- Si llega 404 con una versión anterior, continúa sin telemetría. Un fallo del seguimiento no interrumpe el procesamiento.
+- La actividad expira a los 180 s sin actualización; la interfaz deja de decir «En curso». No reportes como leído un insumo que no pudiste abrir.
+
 **Proyecto.** Consulta `GET /api/projects/list`. Si se solicita un proyecto nuevo, usa `POST /api/projects/upsert` con `name` y `active=true`; conserva el ID devuelto. Para cambiar al proyecto solicitado usa `POST /api/projects/activate` con `project_id`.
 
 **Lectura visual del proyecto.** Lee `GET /api/agent-training/{proyecto}/descripcion/state`. Guarda una observación comprobada con `POST /api/agent-training/{proyecto}/descripcion/skills`, enviando `expected` igual a `active.id` y `body` con la ficha completa. Si otro agente guardó primero y recibes 409, relee la versión y añade tu observación conservando las anteriores. Cada etapa recibe automáticamente la ficha vigente.

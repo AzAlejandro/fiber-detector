@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { API_BASE, apiGet, apiPost } from '../api'
+import { selectFlowMask } from '../agentFlow.mjs'
 import { TargetResult } from './AgentTargets'
 
-export default function AgentMaskPanel({ project, images, imageId, loadImage, loading, getScribble, addToEditor, onDetect }) {
+export default function AgentMaskPanel({ project, images, imageId, initialMaskId = '', loadImage, loading, getScribble, addToEditor, onDetect }) {
   const available = images.filter(im => project && im.project_ids?.includes(project.project_id))
   const current = available.find(im => im.image_id === imageId)
   const [masks, setMasks] = useState([])
@@ -19,13 +20,20 @@ export default function AgentMaskPanel({ project, images, imageId, loadImage, lo
     let active = true
     if (current) {
       setBusy(true)
+      setError('')
+      setMasks([])
+      setSelected('')
       apiGet('/api/agent/scribble-masks?' + new URLSearchParams({ image_id: imageId, project_id: project.project_id }))
-        .then(items => { if (active) { setMasks(items); setSelected(items[0]?.mask_id || '') } })
+        .then(items => {
+          if (!active) return
+          setMasks(items)
+          setSelected(selectFlowMask(items, initialMaskId))
+        })
         .catch(e => { if (active) setError(e.message) })
         .finally(() => { if (active) setBusy(false) })
     }
     return () => { active = false; alive.current = false }
-  }, [imageId, project?.project_id, current?.image_id])
+  }, [imageId, project?.project_id, current?.image_id, initialMaskId])
 
   async function generate(automatic) {
     if (!current || busy || loading) return
@@ -76,7 +84,9 @@ export default function AgentMaskPanel({ project, images, imageId, loadImage, lo
     {(busy || loading) && <span role="status" className="small">Procesando…</span>}
     {error && <span role="alert" className="small">{error}</span>}
     {!!masks.length && <label className="field"><span>Máscara guardada</span>
-      <select value={selected} onChange={e => setSelected(e.target.value)}>{masks.map(m =>
+      <select value={selected} onChange={e => setSelected(e.target.value)}>
+        {!selected && <option value="" disabled>Selecciona una máscara</option>}
+        {masks.map(m =>
         <option key={m.mask_id} value={m.mask_id}>{new Date(m.created_at).toLocaleString()} · {m.source}</option>)}</select>
     </label>}
     {mask && <>

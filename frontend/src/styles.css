@@ -540,6 +540,33 @@ kbd { border: 1px solid var(--line); border-radius: var(--ep-radius-xs); backgro
 .zoom-chip { border: 1px solid var(--line); border-radius: var(--ep-radius-sm); background: var(--ep-surface-low); padding: 7px 10px; font-size: 12px; color: var(--muted); min-width: 56px; text-align: center; font-family: var(--font-mono); }
 .color-dot { width: 10px; height: 10px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.25); flex: 0 0 auto; }
 .color-dot.fiber { background: #00e5ff; }
+.agent-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 330px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ep-space-4);
+  padding: var(--ep-space-4);
+  overflow-wrap: anywhere;
+}
+.agent-flow-side { min-width: 0; display: grid; gap: var(--ep-space-4); }
+.agent-flow-steps { list-style: decimal; padding-inline-start: 2rem; }
+.agent-flow-steps > li {
+  margin-block: 0 .75rem;
+  padding: .5rem .75rem;
+  border-inline-start: 2px solid var(--ep-border);
+}
+.agent-flow-steps > li[aria-current='step'] {
+  background: var(--ep-info-bg);
+  border-inline-start-color: var(--ep-primary);
+}
+.agent-flow-preview { width: min(100%, 200px); height: auto; display: block; }
+.agent-flow textarea { width: 100%; box-sizing: border-box; }
+.agent-flow :is(pre, code) { white-space: pre-wrap; }
+.agent-flow :is(button, select, input) { max-width: 100%; }
+@media (max-width: 860px) {
+  .agent-flow { grid-template-columns: minmax(0, 1fr); }
+}
+
 .agent-mask-panel { display: grid; gap: 8px; }
 .agent-mask-previews { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .agent-mask-previews button { min-width: 0; }
@@ -1885,8 +1912,9 @@ figure img { width: 100%; max-height: 260px; object-fit: contain; border: 1px so
   .session { min-width: 120px; }
   .notice { margin-bottom: var(--ep-space-2); }
   .content-area { margin-left: 72px; }
-  .tab-strip { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
-  .tab-strip-btn { flex: 0 0 auto; }
+  .tab-strip:not([data-tour='tab-strip-agent']) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .tab-strip:not([data-tour='tab-strip-agent']) .tab-strip-btn { flex: 0 0 auto; }
+  [data-tour='tab-strip-agent'] .tab-strip-btn { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .tutorial-detail-head { display: grid; }
   .tutorial-detail-actions { display: flex; }
 }

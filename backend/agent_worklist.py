@@ -147,7 +147,10 @@ def image_summary(project, image, root=ROOT):
             images.append(meta)
     if len(images) != 1:
         raise ValueError(f'{len(images)} imágenes coinciden en {project}. Usa el ID o el nombre exacto de biblioteca.')
-    meta = images[0]
+    return summarize_saved_image(project, images[0], root)
+
+
+def summarize_saved_image(project, meta, root=ROOT):
     iid = meta['image_id']
     cal = optional(calibration_dir(root) / (iid + '.json'))
     draft = optional(root / 'drafts' / iid / 'modelo' / 'meta.json')
@@ -155,7 +158,8 @@ def image_summary(project, image, root=ROOT):
                   escala=({'valor_por_px': cal['unit_per_px'], 'unidad': cal['unit']}
                           if cal.get('unit_per_px', 0) > 0 else None),
                   pixeles_scribble={k: draft[k] for k in ('n_fg', 'n_halo', 'n_bg') if k in draft})
-    runs = (read(path) for path in (root / 'agent_runs').glob('*/resultado.json'))
+    runs = (optional(path) for path in (root / 'agent_runs').glob('*/resultado.json')
+            if not path.parent.name.startswith('.'))
     run = max((r for r in runs if r.get('project_id') == project and r.get('image_id') == iid),
               key=lambda r: (r.get('created_at', ''), r['run_id']), default=None)
     if run is None:

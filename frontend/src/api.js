@@ -30,8 +30,8 @@ export function b64ToDataUrl(b64, mime = 'image/png') {
   return `data:${mime};base64,${b64}`
 }
 
-export async function apiGet(path) {
-  return handle(await fetch(`${API_BASE}${path}`))
+export async function apiGet(path, options) {
+  return handle(await fetch(`${API_BASE}${path}`, options))
 }
 
 export async function apiPost(path, payload) {

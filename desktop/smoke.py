@@ -41,6 +41,15 @@ async def check(args):
 
             state = await status()
             assert state['version'] == args.version and state['ready'], state
+            request = urllib.request.Request(base+'/api/agent/flow/check', method='POST')
+            with urllib.request.urlopen(request) as response:
+                code = json.load(response)['code']
+            challenge = base+f'/api/agent/flow/check/{code}'
+            with urllib.request.urlopen(challenge) as response:
+                assert json.load(response)['verified'] is False
+            await call('conexion_loco', codigo=code)
+            with urllib.request.urlopen(challenge) as response:
+                assert json.load(response)['verified'] is True
             assert 'loco-inicio' in (await call('guia_loco')).text
             assert 'calibration/save' in (await call('guia_loco', herramientas=True)).text
             if args.phase == 'verify':

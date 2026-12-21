@@ -17,9 +17,15 @@ def run(base):
         return (Path(__file__).resolve().parent/'docs/INSTALAR_ACTUALIZAR.md').read_text(encoding='utf8')
 
     @mcp.tool()
-    def conexion_loco() -> dict:
-        """Comprobar motor, versión, skill y proyecto activo."""
-        return client.get('/api/agent/connection').raise_for_status().json()
+    def conexion_loco(codigo: str | None = None) -> dict:
+        """Comprobar LOCO; con codigo, confirmar la prueba mostrada en Flujo del agente."""
+        status = client.get('/api/agent/connection').raise_for_status().json()
+        if codigo is not None:
+            if not re.fullmatch(r'[a-f0-9]{32}', codigo):
+                raise ValueError('Copia el código completo desde Flujo del agente.')
+            if status['ready']:
+                client.post('/api/agent/flow/check/' + codigo).raise_for_status()
+        return status
 
     @mcp.tool()
     def guia_loco(herramientas: bool = False, revision: bool = False) -> str:
@@ -54,11 +60,13 @@ def run(base):
     @mcp.tool()
     def flujo_loco(metodo: Literal['GET','POST'], ruta: str, parametros: dict | None = None) -> dict:
         """Ejecutar una etapa documentada por guia_loco(herramientas=true). GET usa query y POST usa JSON."""
+        if metodo not in ('GET', 'POST'):
+            raise ValueError('Método fuera del flujo de procesamiento de LOCO.')
         reads = (r'projects/list', r'agent/(?:worklist|target-review|processing-settings)', r'agent/runs(?:/[a-f0-9]+)?', r'agent/scribble-masks',
                  r'agent-training/[\w-]+/(?:scribbles|circulos|cruces|descripcion)/state',
                  r'diameter-research/(?:calibration/load|measurements/query)')
         writes = (r'projects/(?:upsert|activate)', r'session/new', r'library/load', r'agent/(?:runs|scribble-masks)', r'scribble/draft/save',
-                  r'agent-training/[\w-]+/descripcion/skills',
+                  r'agent-training/[\w-]+/descripcion/skills', r'agent/flow/activity',
                   r'diameter-research/(?:calibration/save|run|measurements/save-from-run|agent-editor/[a-f0-9]+(?:/contacts)?)')
         if not any(re.fullmatch('/api/'+route, ruta) for route in (reads if metodo=='GET' else writes)):
             raise ValueError('Ruta fuera del flujo de procesamiento de LOCO.')

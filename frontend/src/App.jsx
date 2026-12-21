@@ -4,6 +4,8 @@ import { driver } from 'driver.js'
 import Navigation, { legacyToGroup, groupToLegacy, isAgentGroup, GROUPS } from './components/Navigation'
 import Histogram from './components/Histogram'
 import HistogramCircles from './components/HistogramCircles'
+import AgentFlow from './components/AgentFlow'
+import { assertFlowTarget, createLibraryRefreshTracker, importForFlow } from './agentFlow.mjs'
 import AgentMode from './components/AgentMode'
 import { buildGreenMaskLayer } from './greenMaskLayer'
 import AgentMaskPanel from './components/AgentMaskPanel'
@@ -987,7 +989,9 @@ export default function App() {
   const [imageId, setImageId] = useState('')
   const [imageName, setImageName] = useState('')
   const [imageUrl, setImageUrl] = useState('')
-  const [savedImages, setSavedImages] = useState([])
+  const [librarySnapshot, setLibrarySnapshot] = useState({ items: [], requestId: 0 })
+  const savedImages = librarySnapshot.items
+  const [libraryRefreshTracker] = useState(createLibraryRefreshTracker)
   const [modelDataset, setModelDataset] = useState([])
   const [assistModels, setAssistModels] = useState([])
   const [defaultAssistModelId, setDefaultAssistModelId] = useState('')
@@ -1332,6 +1336,7 @@ export default function App() {
   const savedBatchCircles = savedCircleBatch?.imageId === imageId ? savedCircleBatch?.circles : null
   const agentDiameterTab = activeGroup === 'agent' && activeTab === 'agentDiameter'
   const agentMaskTab = activeGroup === 'agent' && activeTab === 'agentMask'
+  const agentFlowTab = activeGroup === 'agent' && activeTab === 'agentFlow'
   const [preferredAgentMask, setPreferredAgentMask] = useState(null)
   const agentPriorId = savedCircleBatch?.agentRun && savedCircleBatch.imageId === imageId
     ? 'agent:' + savedCircleBatch.agentRun : ''
@@ -1503,6 +1508,10 @@ export default function App() {
   const [diamAnalysisIncludeUncalibrated, setDiamAnalysisIncludeUncalibrated] = useState(false)
   const [diamAnalysisImageView, setDiamAnalysisImageView] = useState('active')
   const [reviewProjectId, setReviewProjectId] = useState('')
+  const [flowAnalysisProjectId, setFlowAnalysisProjectId] = useState('')
+  useEffect(() => {
+    if (activeGroup !== 'analysis') setFlowAnalysisProjectId('')
+  }, [activeGroup])
   const [diamAnalysisSelectedImages, setDiamAnalysisSelectedImages] = useState({})
   const [diamAnalysisSelectedTags, setDiamAnalysisSelectedTags] = useState([])
   const [diamAnalysisResult, setDiamAnalysisResult] = useState(null)
@@ -1584,12 +1593,24 @@ export default function App() {
   const [transferImportVerifyMode, setTransferImportVerifyMode] = useState('quick')
   const [transferImportVerifyDetails, setTransferImportVerifyDetails] = useState([])
   const [transferImportVerifySummary, setTransferImportVerifySummary] = useState(null)
-  const [projects, setProjects] = useState([])
+  const [projectList, setProjects] = useState(null)
+  const projects = useMemo(() => projectList ?? [], [projectList])
   const [activeProjectId, setActiveProjectId] = useState('')
+  const flowRouteRef = useRef(null)
+  useLayoutEffect(() => {
+    flowRouteRef.current = { projectId: activeProjectId, inFlow: agentFlowTab }
+    return () => { flowRouteRef.current = null }
+  }, [activeProjectId, agentFlowTab, imageId, sessionId])
+  const [flowMask, setFlowMask] = useState(null)
+  useEffect(() => {
+    if (flowMask && (!agentMaskTab || flowMask.imageId !== imageId || flowMask.projectId !== activeProjectId)) {
+      setFlowMask(null)
+    }
+  }, [flowMask, agentMaskTab, imageId, activeProjectId])
   const editorRun = agentDiameterTab && savedCircleBatch?.projectId === activeProjectId
     && savedCircleBatch?.imageId === imageId ? savedCircleBatch.agentRun : ''
   const standardDiameterFromHistogram = agentDiameterTab && savedCircleBatch?.standardEditor && savedCircleBatch.imageId === imageId
-  const showAgentTools = activeGroup === 'agent' && !editorRun && !standardDiameterFromHistogram && !agentMaskTab
+  const showAgentTools = activeGroup === 'agent' && !editorRun && !standardDiameterFromHistogram && !agentMaskTab && !agentFlowTab
   const [histogramFocus, setHistogramFocus] = useState(null)
   const pendingEdges = editorRun ? manualCircles.filter(c => c.agent_contacts?.length !== 4) : []
   const [projectForm, setProjectForm] = useState({ project_id: '', name: '', tags_text: '', source_dir: '', active: true })
@@ -1659,12 +1680,16 @@ export default function App() {
     [reviewProject],
   )
 
+  function requiredDiameterAnalysisTags() {
+    if (diamAnalysisSelectedTags.length) return normalizeStructuredTags(diamAnalysisSelectedTags)
+    if (flowAnalysisProjectId && flowAnalysisProjectId === analysisProjectId &&
+        ['diameterAnalysisSelect', 'diameterAnalysisHistogram'].includes(workspaceTab)) return []
+    return diamAnalysisImageView === 'active' ? reviewProjectTags : []
+  }
+
   const diamAnalysisRequiredTags = useMemo(
-    () => {
-      if (diamAnalysisSelectedTags.length) return normalizeStructuredTags(diamAnalysisSelectedTags)
-      return diamAnalysisImageView === 'active' ? reviewProjectTags : []
-    },
-    [diamAnalysisSelectedTags, reviewProjectTags, diamAnalysisImageView],
+    requiredDiameterAnalysisTags,
+    [diamAnalysisSelectedTags, reviewProjectTags, diamAnalysisImageView, flowAnalysisProjectId, analysisProjectId, workspaceTab],
   )
 
   const diamAnalysisSuggestedTags = useMemo(() => {
@@ -3178,14 +3203,23 @@ export default function App() {
     markScribbleDirty()
   }
 
-  async function applyImageFromUrl(url) {
-    if (!url) return false
+  async function decodeImage(url, errorMessage) {
     const img = new Image()
     await new Promise((resolve, reject) => {
       img.onload = resolve
-      img.onerror = () => reject(new Error('No se pudo renderizar la imagen.'))
+      img.onerror = () => reject(new Error(errorMessage))
       img.src = url
     })
+    return img
+  }
+
+  async function applyImageFromUrl(url) {
+    if (!url) return false
+    const img = await decodeImage(url, 'No se pudo renderizar la imagen.')
+    return applyDecodedImage(img, url)
+  }
+
+  function applyDecodedImage(img, url) {
     const draw = drawCanvasRef.current
     const labels = labelsCanvasRef.current
     if (!draw || !labels) return false
@@ -3449,14 +3483,14 @@ export default function App() {
   }
 
   async function restoreScribbleMapFromB64(scribbleB64) {
+    if (!labelsCanvasRef.current || !scribbleB64) return false
+    const img = await decodeImage(b64ToDataUrl(scribbleB64), 'No se pudo decodificar scribble guardado.')
+    return restoreDecodedScribble(img)
+  }
+
+  function restoreDecodedScribble(img) {
     const labels = labelsCanvasRef.current
-    if (!labels || !scribbleB64) return false
-    const img = new Image()
-    await new Promise((resolve, reject) => {
-      img.onload = resolve
-      img.onerror = () => reject(new Error('No se pudo decodificar scribble guardado.'))
-      img.src = b64ToDataUrl(scribbleB64)
-    })
+    if (!labels) return false
     const lctx = labels.getContext('2d', { willReadFrequently: true })
     if (!lctx) return false
     lctx.clearRect(0, 0, labels.width, labels.height)
@@ -4429,6 +4463,7 @@ export default function App() {
     setActiveProjectId(nextActiveId)
     if (nextActiveId !== activeProjectId) {
       setReviewProjectId('')
+      setFlowAnalysisProjectId('')
       setDiamAnalysisSelectedImages({})
       setDiamAnalysisSelectedTags([])
     }
@@ -4452,6 +4487,9 @@ export default function App() {
     await withLoad('projects', async () => {
       try {
         const res = await apiGet('/api/projects/list')
+        if (res?.ok !== true || !Array.isArray(res?.payload?.projects)) {
+          throw new Error('Respuesta invalida de la lista de proyectos.')
+        }
         applyProjectPayload(res?.payload || {}, { prefillRoute })
         void refreshProjectTagCatalog()
       } catch (err) {
@@ -4718,19 +4756,23 @@ export default function App() {
     })
   }
 
-  async function refreshSavedImages(customSessionId = '') {
+  async function refreshSavedImages(customSessionId = '', { syncSelection = true } = {}) {
     const sid = String(customSessionId || sessionId || '').trim()
     await withLoad('libraryList', async () => {
       try {
         const path = sid ? `/api/library/images?session_id=${encodeURIComponent(sid)}` : '/api/library/images'
+        const requestId = libraryRefreshTracker.start()
         const res = await apiGet(path)
         const items = Array.isArray(res?.payload?.items) ? res.payload.items : []
-        setSavedImages(items)
-        setSelectedSavedImageId((prev) => {
-          if (items.some((it) => it.image_id === prev)) return prev
-          if (items.some((it) => it.image_id === imageId)) return imageId
-          return ''
-        })
+        if (!libraryRefreshTracker.accept(requestId)) return
+        setLibrarySnapshot({ items, requestId })
+        if (syncSelection) {
+          setSelectedSavedImageId((prev) => {
+            if (items.some((it) => it.image_id === prev)) return prev
+            if (items.some((it) => it.image_id === imageId)) return imageId
+            return ''
+          })
+        }
         const locoFetches = items
           .filter((img) => img.mask_thumbnail_b64)
           .map(async (img) => {
@@ -5378,13 +5420,13 @@ export default function App() {
     setModelPrediction(null)
   }
 
-  function resetImageScopedState() {
+  function resetImageScopedState({ clearBackend = true } = {}) {
     circleBatchRequestRef.current += 1
     setCircleBatchText('')
     setCircleBatchPreview(null)
     setSavedCircleBatch(null)
     console.log('[DEBUG-LOAD] resetImageScopedState called, clearing locoDatasetCircles')
-    void clearLocoModelBackendState()
+    if (clearBackend) void clearLocoModelBackendState()
     clearLocoDatasetLocalState()
     setRuns([])
     setRunCache({})
@@ -5449,14 +5491,37 @@ export default function App() {
     resetImageScopedState()
   }
 
-  async function loadSavedImage(imageIdToLoad, targetOrigin, openEditor = false) {
-    console.log('[DEBUG-LOAD2] loadSavedImage called with:', imageIdToLoad)
-    const sid = await ensureSessionReady()
+  async function importAgentFlowImage(file, projectId) {
+    if (!activeProjectId || projectId !== activeProjectId) throw new Error('Selecciona el proyecto activo.')
+    const session = await apiPost('/api/session/new', {})
+    const imageId = await importForFlow(apiForm, session?.payload?.session_id, projectId, file)
+    const reconcileFrom = libraryRefreshTracker.afterImport()
+    void refreshSavedImages('', { syncSelection: false })
+    return { imageId, reconcileFrom }
+  }
+
+  async function loadSavedImage(imageIdToLoad, targetOrigin, openEditor = false, {
+    isCurrent = () => true, flowSession, onFlowLoaded, prepareFlowDestination,
+  } = {}) {
+    if (!isCurrent()) return
     const target = String(imageIdToLoad || '').trim()
-    if (!sid || !target) { console.log('[DEBUG-LOAD2] loadSavedImage EARLY RETURN sid=', sid, 'target=', target); return }
-    await flushDraftIfNeeded()
+    if (!target) return
+    let sid
+    if (flowSession) {
+      // A late library reply must not replace the active image in the live session.
+      const session = await apiPost('/api/session/new', {})
+      if (!isCurrent()) return
+      sid = session?.payload?.session_id
+    } else {
+      sid = await ensureSessionReady()
+      if (!sid) return
+      await flushDraftIfNeeded()
+    }
+    if (!isCurrent() || !sid) return
+
     return withLoad('libraryLoad', async () => {
       try {
+        if (!isCurrent()) return
         const savedOrigin = savedImages.find((item) => item.image_id === target)?.scribble_origin
         const originParam = String(targetOrigin || savedOrigin || '').trim()
         const res = await apiPost('/api/library/load', {
@@ -5465,24 +5530,97 @@ export default function App() {
           restore_scribbles: true,
           scribble_origin: originParam,
         })
+        if (!isCurrent()) return
         const p = res.payload || {}
-        const ok = await applyImageB64(p.image_b64, String(p.image_mime || 'image/png'))
-        if (!ok) throw new Error('No se pudo renderizar imagen guardada.')
         const loadedImageId = String(p.image_id || target)
-        setImageId(loadedImageId)
-        setSelectedSavedImageId(loadedImageId)
-        setImageName(String(p.image_name || target))
-        resetImageScopedState()
         const draft = p.scribble_draft || {}
-        if (draft?.found && draft?.scribble_map_b64) {
-          await restoreScribbleMapFromB64(draft.scribble_map_b64)
-          scribbleAutosaveDirtyRef.current = false
-          const ts = String(draft?.meta?.updated_at || '')
-          setDraftInfo(ts ? `Draft restaurado: ${ts}` : 'Draft restaurado')
+        const draftB64 = draft.found && draft.scribble_map_b64
+        async function hydrate(stage) {
+          await refreshResults(loadedImageId, isCurrent, stage)
+          if (!isCurrent()) return
+          await loadDiameterPoints(sid, loadedImageId, { silent: true, isCurrent, stage })
+          if (!isCurrent()) return
+          await loadLocoDatasetCirclesFromBackend(loadedImageId, isCurrent, stage)
+          if (!isCurrent()) return
+          await refreshDiameterRuns(loadedImageId, { silent: true, isCurrent, stage })
+          if (!isCurrent()) return
+          await loadCalibrationForImage(loadedImageId, { silent: true, isCurrent, markSaved: Boolean(stage), stage })
+          if (!isCurrent()) return
+          await refreshValidationCases(loadedImageId, { silent: true, isCurrent, stage })
         }
-        // Restore scribble origin from draft meta
-        const draftMeta = draft?.meta || {}
-        setScribbleOrigin(String(draftMeta.scribble_origin || ''))
+
+        function applyMetadata(resetOptions) {
+          setImageId(loadedImageId)
+          setSelectedSavedImageId(loadedImageId)
+          setImageName(String(p.image_name || target))
+          resetImageScopedState(resetOptions)
+        }
+
+        function applyDraftMetadata() {
+          if (draftB64) {
+            scribbleAutosaveDirtyRef.current = false
+            const ts = String(draft.meta?.updated_at || '')
+            setDraftInfo(ts ? `Draft restaurado: ${ts}` : 'Draft restaurado')
+          }
+          setScribbleOrigin(String(draft.meta?.scribble_origin || ''))
+        }
+
+        function finishLoad() {
+          const runs = maskRunListByImage[loadedImageId]
+          const idx = maskIndexByImage[loadedImageId]
+          if (runs?.length && idx != null && runs[idx]?.run_id) {
+            setDiamPriorRunId(runs[idx].run_id)
+          }
+          toast('success', 'Imagen guardada', `Cargada: ${loadedImageId}`)
+        }
+
+        if (flowSession) {
+          const meta = p.library_meta
+          if (p.image_id !== target || !meta?.project_ids?.includes(flowSession.projectId)) {
+            throw new Error('LOCO respondió con otro proyecto o imagen.')
+          }
+          const url = b64ToDataUrl(p.image_b64, String(p.image_mime || 'image/png'))
+          if (!url) throw new Error('No se pudo renderizar imagen guardada.')
+          const img = await decodeImage(url, 'No se pudo renderizar imagen guardada.')
+          if (!isCurrent()) return
+          const restoredDraft = draftB64
+            ? await decodeImage(b64ToDataUrl(draftB64), 'No se pudo decodificar scribble guardado.')
+            : null
+          if (!isCurrent()) return
+
+          const staged = []
+          await hydrate(apply => staged.push(apply))
+          if (!isCurrent()) return
+          const applyDestination = prepareFlowDestination ? await prepareFlowDestination(sid) : onFlowLoaded
+          if (!isCurrent()) return
+          if (scribbleAutosaveDirtyRef.current) throw new Error('Hay trazos pendientes de guardar en la imagen activa.')
+
+          if (!applyDecodedImage(img, url)) throw new Error('No se pudo renderizar imagen guardada.')
+          if (restoredDraft) restoreDecodedScribble(restoredDraft)
+          flowSession.id = sid
+          setSessionId(sid)
+          updateDiamCalibration(DEFAULT_DIAM_CALIBRATION)
+          // Flow can already select a confirmed import while the library list is updating.
+          setLibrarySnapshot(previous => previous.items.some(item => item.image_id === target)
+            ? previous
+            : { ...previous, items: [...previous.items, meta] })
+          applyMetadata({ clearBackend: false })
+          applyDraftMetadata()
+          for (const apply of staged) apply()
+          finishLoad()
+          applyDestination?.()
+          return loadedImageId
+        }
+
+        const ok = await applyImageB64(p.image_b64, String(p.image_mime || 'image/png'))
+        if (!isCurrent()) return
+        if (!ok) throw new Error('No se pudo renderizar imagen guardada.')
+        applyMetadata()
+        if (draftB64) {
+          await restoreScribbleMapFromB64(draftB64)
+          if (!isCurrent()) return
+        }
+        applyDraftMetadata()
         if (openEditor) {
           setScribbleOverlayTransparency(0)
           setWorkbenchPanelTab('editor')
@@ -5490,43 +5628,49 @@ export default function App() {
           else navigateToWorkspace('scribble', 'workbench')
         }
         await refreshSavedImages(sid)
-        await refreshResults(loadedImageId)
-        await loadDiameterPoints(sid, loadedImageId, { silent: true })
-        await loadLocoDatasetCirclesFromBackend(loadedImageId)
-        await refreshDiameterRuns(loadedImageId, { silent: true })
-        await loadCalibrationForImage(loadedImageId, { silent: true })
-        await refreshValidationCases(loadedImageId, { silent: true })
-        const runs = maskRunListByImage[loadedImageId]
-        const idx = maskIndexByImage[loadedImageId]
-        if (runs?.length && idx != null && runs[idx]?.run_id) {
-          setDiamPriorRunId(runs[idx].run_id)
-        }
-        toast('success', 'Imagen guardada', `Cargada: ${loadedImageId}`)
+        if (!isCurrent()) return
+        await hydrate()
+        if (!isCurrent()) return
+        finishLoad()
         return loadedImageId
       } catch (err) {
+        if (!isCurrent()) return
+        if (flowSession) throw err
         toast('error', 'Imagen guardada', errMsg(err))
       }
     })
   }
 
-  async function refreshResults(customImageId = '') {
+  async function refreshResults(customImageId = '', isCurrent = () => true, stage) {
     const iid = String(customImageId || imageId || '').trim()
-    if (!iid) return
+    if (!iid || !isCurrent()) return
     await withLoad('listResults', async () => {
       try {
         const res = await apiGet(`/api/results/list?image_id=${encodeURIComponent(iid)}`)
+        if (!isCurrent()) return
         const items = Array.isArray(res?.payload?.items) ? res.payload.items : []
-        setRuns(items)
-        setActiveRunId((prev) => (items.some((r) => r.run_id === prev) ? prev : (items[0]?.run_id || '')))
+        const apply = () => {
+          setRuns(items)
+          setActiveRunId((prev) => (items.some((r) => r.run_id === prev) ? prev : (items[0]?.run_id || '')))
+        }
+        if (stage) stage(apply)
+        else apply()
       } catch (err) {
-        toast('error', 'Resultados', errMsg(err))
+        if (stage) throw err
+        if (isCurrent()) toast('error', 'Resultados', errMsg(err))
       }
     })
 
+    if (!isCurrent()) return
     try {
       const rev = await apiGet(`/api/review/list?image_id=${encodeURIComponent(iid)}`)
-      setReviews(Array.isArray(rev?.payload?.items) ? rev.payload.items : [])
-    } catch {}
+      if (!isCurrent()) return
+      const apply = () => setReviews(Array.isArray(rev?.payload?.items) ? rev.payload.items : [])
+      if (stage) stage(apply)
+      else apply()
+    } catch (err) {
+      if (stage) throw err
+    }
   }
 
   async function loadRunIfNeeded(runId) {
@@ -6784,16 +6928,19 @@ export default function App() {
     })
   }
 
-  async function loadDiameterPoints(customSessionId = '', customImageId = '', { silent = false } = {}) {
+  async function loadDiameterPoints(customSessionId = '', customImageId = '', { silent = false, isCurrent = () => true, stage } = {}) {
     const sid = String(customSessionId || sessionId || '').trim()
     const iid = String(customImageId || imageId || '').trim()
-    if (!sid || !iid) return
+    if (!sid || !iid || !isCurrent()) return
     await withLoad('diamPoints', async () => {
       try {
         const res = await apiGet(`/api/diameter-research/points/load?session_id=${encodeURIComponent(sid)}&image_id=${encodeURIComponent(iid)}&agent_run=${encodeURIComponent(editorRun && iid===imageId ? editorRun : '')}`)
-        syncDiameterPointPayload(res)
+        if (!isCurrent()) return
+        if (stage) stage(() => syncDiameterPointPayload(res))
+        else syncDiameterPointPayload(res)
       } catch (err) {
-        if (!silent) toast('warning', 'Diameter points', errMsg(err))
+        if (stage) throw err
+        if (isCurrent() && !silent) toast('warning', 'Diameter points', errMsg(err))
       }
     })
   }
@@ -7350,17 +7497,14 @@ export default function App() {
     setLocoDatasetSaveInfo(null)
   }
 
-  async function loadLocoDatasetCirclesFromBackend(targetImageId) {
+  async function loadLocoDatasetCirclesFromBackend(targetImageId, isCurrent = () => true, stage) {
     const iid = String(targetImageId || imageId || '').trim()
-    if (!iid) return
+    if (!iid || !isCurrent()) return
     try {
       const res = await apiGet(`/api/diameter-research/loco-dataset/circles/load?image_id=${encodeURIComponent(iid)}`)
+      if (!isCurrent()) return
       const loadedCircles = Array.isArray(res?.payload?.circles) ? res.payload.circles : []
       console.log('[DEBUG-LOAD3] Loaded', loadedCircles.length, 'LOCO dataset circles for image', iid)
-      if (!loadedCircles.length) {
-        clearLocoDatasetLocalState(iid, { resetCounts: true })
-        return
-      }
       const circles = loadedCircles.map((c, idx) => ({
         candidate_id: String(c.candidate_id || `loaded_${iid}_${idx}`),
         center_x: Number(c.center_x),
@@ -7368,14 +7512,24 @@ export default function App() {
         radius_px: Number(c.radius_px || 0),
         label: ['valid', 'invalid_crossing', 'invalid_other'].includes(String(c.label || '')) ? String(c.label) : 'invalid_other',
       }))
-      locoDatasetCirclesRef.current = circles
-      setLocoDatasetCircles(circles)
-      setLocoDatasetSelectedId('')
-      setLocoDatasetDraftCircle(null)
-      setLocoDatasetFeatures([])
-      setLocoDatasetSaveInfo(null)
-      setLocoDatasetCachedCounts(iid, circles)
-    } catch {}
+      const apply = () => {
+        if (!circles.length) {
+          clearLocoDatasetLocalState(iid, { resetCounts: true })
+          return
+        }
+        locoDatasetCirclesRef.current = circles
+        setLocoDatasetCircles(circles)
+        setLocoDatasetSelectedId('')
+        setLocoDatasetDraftCircle(null)
+        setLocoDatasetFeatures([])
+        setLocoDatasetSaveInfo(null)
+        setLocoDatasetCachedCounts(iid, circles)
+      }
+      if (stage) stage(apply)
+      else apply()
+    } catch (err) {
+      if (stage) throw err
+    }
   }
 
   async function syncLocoDatasetCircles(circles, targetImageId = '') {
@@ -7992,10 +8146,10 @@ export default function App() {
     diamCalibrationRef.current = normalizeDiamCalibrationState(diamCalibration)
   }, [diamCalibration])
 
-  function calibrationSaveSignature(calibration = diamCalibration) {
+  function calibrationSaveSignature(calibration = diamCalibration, targetImageId = imageId) {
     const c = normalizeDiamCalibrationState(calibration)
     return [
-      imageId,
+      targetImageId,
       c.unit,
       Number(c.known_value || 0),
       Number(c.pixel_distance || 0),
@@ -8200,12 +8354,13 @@ export default function App() {
     void refreshDiameterMeasurementSummary()
   }
 
-  async function refreshDiameterMeasurementSummary() {
+  async function refreshDiameterMeasurementSummary({ isCurrent = () => true } = {}) {
+    if (!isCurrent()) return false
     const request = ++diamSummaryRequest.current
-    await withLoad('diamMeasurementSummary', async () => {
+    return withLoad('diamMeasurementSummary', async () => {
       try {
         const res = await apiGet('/api/diameter-research/measurements/summary-by-image')
-        if (request !== diamSummaryRequest.current) return
+        if (!isCurrent() || request !== diamSummaryRequest.current) return false
         const next = {}
         ;(Array.isArray(res?.items) ? res.items : []).forEach((item) => {
           const imageId = String(item?.image_id || '')
@@ -8213,10 +8368,12 @@ export default function App() {
         })
         setDiamMeasurementSummaryByImage(next)
         setDiamImageScales(res?.calibrations)
+        return true
       } catch (err) {
-        if (request !== diamSummaryRequest.current) return
+        if (!isCurrent() || request !== diamSummaryRequest.current) return false
         setDiamImageScales(undefined)
         toast('error', 'Mediciones internas', errMsg(err))
+        return false
       }
     })
   }
@@ -9241,25 +9398,129 @@ export default function App() {
     navigateToWorkspace(agentOnly ? 'agent' : 'detection', agentOnly ? 'agentDiameter' : 'diameter')
   }
 
-  async function openAgentDiameter(run, contacts, target = null) {
+  async function openAgentFlowStage(item, snapshot) {
+    if (!flowRouteRef.current?.inFlow) return
+    const route = { ...flowRouteRef.current }
+    const pid = route.projectId
+    const iid = assertFlowTarget(snapshot, pid)
+    flowRouteRef.current = route
+    const isCurrent = () => flowRouteRef.current === route
+    if (item.id === 'analysis') {
+      if (!snapshot.saved?.counts?.registrados || !isCurrent()) return
+      const refreshed = await refreshDiameterMeasurementSummary({ isCurrent })
+      if (!isCurrent()) return
+      if (!refreshed) throw new Error('No se pudo actualizar el resumen de mediciones.')
+      setReviewProjectId(pid)
+      setFlowAnalysisProjectId(pid)
+      setDiamAnalysisImageView('active')
+      setDiamAnalysisSelectedImages({ [iid]: true })
+      setDiamAnalysisSelectedTags([])
+      setDiamAnalysisIncludeUncalibrated(true)
+      setDiamAnalysisUnit(snapshot.saved.scale ? 'nm' : 'px')
+      setDiamAnalysisResult(null)
+      navigateToWorkspace('analysis', 'diameterAnalysisSelect')
+      return
+    }
+
+    const flowSession = { id: sessionId, projectId: pid }
+    const runId = snapshot.saved?.run_id
+    if ((item.id === 'diameters' || item.id === 'calibration') && runId) {
+      if (!isCurrent()) return
+      const run = await apiGet('/api/agent/runs/' + encodeURIComponent(runId))
+      if (!isCurrent()) return
+      if (run?.run_id !== runId || run.project_id !== pid || run.image_id !== iid) {
+        throw new Error('La ejecución no coincide con el enlace, el proyecto o la imagen.')
+      }
+      const contacts = Object.fromEntries(Object.entries(run.edge_review?.circles || {})
+        .filter(([, circle]) => Array.isArray(circle?.points) && circle.points.length === 4)
+        .map(([id, circle]) => [id, circle.points]))
+      await openAgentDiameter(run, contacts, null, { isCurrent, flowSession })
+      return
+    }
+    if (item.id === 'diameters') return
+    function openDestination() {
+      if (item.id === 'calibration') {
+        setSavedCircleBatch({ imageId: iid, standardEditor: true })
+        navigateToWorkspace('agent', 'agentDiameter')
+        return
+      }
+      if (item.id === 'image') setProjectImageView('active')
+      const maskId = item.id === 'mask' ? snapshot.saved?.mask_id : ''
+      setFlowMask(maskId ? { projectId: pid, imageId: iid, maskId } : null)
+      navigateToWorkspace(item.group, maskId ? 'agentMask' : item.tab)
+    }
+
+    if (imageId !== iid || !imageUrl) {
+      const loaded = await loadSavedImage(iid, undefined, false, { isCurrent, flowSession, onFlowLoaded: openDestination })
+      if (isCurrent() && loaded !== iid) throw new Error('No se pudo cargar la imagen.')
+      return
+    }
+    if (isCurrent()) openDestination()
+  }
+
+  async function openAgentDiameter(run, contacts, target = null, {
+    isCurrent = () => true, flowSession,
+  } = {}) {
+    if (!isCurrent()) return
+    function openEditor(batch) {
+      clearDiameterLocalState()
+      syncDiameterPointPayload(batch)
+      if (target) focusHistogramCircle(batch, target)
+      setSavedCircleBatch({ imageId: run.image_id, projectId: activeProjectId, agentRun: run.run_id,
+        width: run.width, height: run.height })
+      setUseAgentMask(true)
+      selectDiameterDrawingTool('circle_square_mask_diameter')
+      navigateToWorkspace('agent', 'agentDiameter')
+    }
+
+    if (flowSession) {
+      async function prepareFlowDestination(sid) {
+        if (!sid) throw new Error('No se pudo abrir la sesión de medición.')
+        const query = new URLSearchParams({ session_id: sid, image_id: run.image_id, agent_run: run.run_id })
+        const batch = await apiGet('/api/diameter-research/points/load?' + query)
+        if (!isCurrent()) return
+        if (batch.found) return () => openEditor(batch)
+        // The first visit can use the saved run without persisting a new editor draft.
+        const circles = (run.circles || []).map(circle => ({
+          center: { x: circle.x, y: circle.y },
+          radius: circle.radius_px,
+          type: 'valid',
+          geometry_id: `agent_${run.run_id}_${circle.id}`,
+          agent_contacts: contacts?.[circle.id] || [],
+        }))
+        return () => openEditor({
+          points: circles.map(circle => circle.center), active_point_idx: circles.length ? 0 : -1,
+          geometry: { circles, circle_active_idx: circles.length ? 0 : -1 },
+        })
+      }
+
+      if (imageId !== run.image_id || !imageUrl) {
+        const loaded = await loadSavedImage(run.image_id, undefined, false, { isCurrent, flowSession, prepareFlowDestination })
+        if (isCurrent() && loaded !== run.image_id) throw new Error('No se pudo cargar la imagen de la ejecución.')
+        return
+      }
+      const apply = await prepareFlowDestination(flowSession.id)
+      if (isCurrent()) apply()
+      return
+    }
+
     const sid = await ensureSessionReady()
+    if (!isCurrent()) return
     if (!sid) throw new Error('No se pudo abrir la sesión de medición.')
     if (imageId !== run.image_id || !imageUrl) {
-      const loaded = await loadSavedImage(run.image_id)
+      const loaded = await loadSavedImage(run.image_id, undefined, false, { isCurrent })
+      if (!isCurrent()) return
       if (loaded !== run.image_id) throw new Error('No se pudo cargar la imagen de la ejecución.')
     }
-    const batch = await apiPost('/api/diameter-research/agent-editor/'+run.run_id, {
-      session_id: sid, image_id: run.image_id,
-      contacts: contacts ?? await detectCircleContacts(API_BASE + '/api/agent/runs/' + run.run_id, run, run.circles),
+    if (contacts == null) {
+      contacts = await detectCircleContacts(API_BASE + '/api/agent/runs/' + run.run_id, run, run.circles)
+      if (!isCurrent()) return
+    }
+    if (!isCurrent()) return
+    const batch = await apiPost('/api/diameter-research/agent-editor/' + encodeURIComponent(run.run_id), {
+      session_id: sid, image_id: run.image_id, contacts,
     })
-    clearDiameterLocalState()
-    syncDiameterPointPayload(batch)
-    if (target) focusHistogramCircle(batch, target)
-    setSavedCircleBatch({ imageId: run.image_id, projectId: activeProjectId, agentRun: run.run_id,
-      width: run.width, height: run.height })
-    setUseAgentMask(true)
-    selectDiameterDrawingTool('circle_square_mask_diameter')
-    navigateToWorkspace('agent', 'agentDiameter')
+    if (isCurrent()) openEditor(batch)
   }
 
   useEffect(() => {
@@ -9353,15 +9614,16 @@ export default function App() {
     })
   }
 
-  async function loadCalibrationForImage(targetImageId = imageId, { silent = false } = {}) {
+  async function loadCalibrationForImage(targetImageId = imageId, { silent = false, isCurrent = () => true, markSaved = false, stage } = {}) {
     const iid = String(targetImageId || '').trim()
-    if (!iid) return
+    if (!iid || !isCurrent()) return
     await withLoad('calibration', async () => {
       try {
         const res = await apiGet(`/api/diameter-research/calibration/load?image_id=${encodeURIComponent(iid)}`)
+        if (!isCurrent()) return
         const calibration = res?.calibration
         if (calibration) {
-          updateDiamCalibration({
+          const next = {
             enabled: true,
             known_value: calibration.known_value ?? calibration.known_nm ?? DEFAULT_DIAM_CALIBRATION.known_value,
             pixel_distance: calibration.pixel_distance ?? 0,
@@ -9372,13 +9634,20 @@ export default function App() {
             line_y1: calibration.line_y1 ?? null,
             line_x2: calibration.line_x2 ?? null,
             line_y2: calibration.line_y2 ?? null,
-          })
-          if (!silent) {
-            toast('success', 'Calibracion', calibration.suggested_from_tags ? 'Calibracion prellenada desde tags. Dibuja la linea para completar el factor.' : 'Calibracion cargada.')
           }
+          const apply = () => {
+            if (markSaved) calibrationAutosaveRef.current.signature = calibrationSaveSignature(next, iid)
+            updateDiamCalibration(next)
+            if (!silent) {
+              toast('success', 'Calibracion', calibration.suggested_from_tags ? 'Calibracion prellenada desde tags. Dibuja la linea para completar el factor.' : 'Calibracion cargada.')
+            }
+          }
+          if (stage) stage(apply)
+          else apply()
         }
       } catch (err) {
-        if (!silent) toast('error', 'Calibracion', errMsg(err))
+        if (stage) throw err
+        if (isCurrent() && !silent) toast('error', 'Calibracion', errMsg(err))
       }
     })
   }
@@ -9429,17 +9698,23 @@ export default function App() {
     await applyLocoModelExcludeRects([], { persist: true, clearResult: true })
   }
 
-  async function refreshDiameterRuns(customImageId = '', { silent = false } = {}) {
+  async function refreshDiameterRuns(customImageId = '', { silent = false, isCurrent = () => true, stage } = {}) {
     const iid = String(customImageId || imageId || '').trim()
-    if (!iid) return
+    if (!iid || !isCurrent()) return
     await withLoad('diamList', async () => {
       try {
         const res = await apiGet(`/api/diameter-research/results/list?image_id=${encodeURIComponent(iid)}`)
+        if (!isCurrent()) return
         const items = Array.isArray(res?.items) ? res.items : []
-        setDiamRuns(items)
-        setDiamActiveRunId((prev) => (items.some((r) => r.run_id === prev) ? prev : (items[0]?.run_id || '')))
+        const apply = () => {
+          setDiamRuns(items)
+          setDiamActiveRunId((prev) => (items.some((r) => r.run_id === prev) ? prev : (items[0]?.run_id || '')))
+        }
+        if (stage) stage(apply)
+        else apply()
       } catch (err) {
-        if (!silent) toast('error', 'Diameter runs', errMsg(err))
+        if (stage) throw err
+        if (isCurrent() && !silent) toast('error', 'Diameter runs', errMsg(err))
       }
     })
   }
@@ -9943,17 +10218,23 @@ export default function App() {
     setLineDraftForKind(currentManualLineKind(), manualLineFromForm(nextForm))
   }
 
-  async function refreshValidationCases(customImageId = '', { silent = false } = {}) {
+  async function refreshValidationCases(customImageId = '', { silent = false, isCurrent = () => true, stage } = {}) {
     const iid = String(customImageId || imageId || '').trim()
-    if (!iid) return
+    if (!iid || !isCurrent()) return
     await withLoad('validationList', async () => {
       try {
         const res = await apiGet(`/api/diameter-research/validation/cases?image_id=${encodeURIComponent(iid)}`)
+        if (!isCurrent()) return
         const items = Array.isArray(res?.items) ? res.items : []
-        setValidationCases(items)
-        setValidationActiveCaseId((prev) => (items.some((c) => c.case_id === prev) ? prev : (items[0]?.case_id || '')))
+        const apply = () => {
+          setValidationCases(items)
+          setValidationActiveCaseId((prev) => (items.some((c) => c.case_id === prev) ? prev : (items[0]?.case_id || '')))
+        }
+        if (stage) stage(apply)
+        else apply()
       } catch (err) {
-        if (!silent) toast('error', 'Validacion', errMsg(err))
+        if (stage) throw err
+        if (isCurrent() && !silent) toast('error', 'Validacion', errMsg(err))
       }
     })
   }
@@ -11002,7 +11283,7 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className="app" data-project-list={projectList === null ? 'pending' : 'applied'}>
       <OriginToast />
       <header className="top">
         <div className="top-copy">
@@ -11472,6 +11753,7 @@ export default function App() {
                   <button
                     key={t.key}
                     className={`tab-strip-btn ${activeTab === t.key ? 'active' : ''}`}
+                    aria-current={activeGroup === 'agent' && activeTab === t.key ? 'page' : undefined}
                     onClick={() => handleTabChange(t.key)}
                     data-tour={`tab-${t.key}`}
                   >
@@ -11482,9 +11764,21 @@ export default function App() {
             )
           })()}
 
+          {agentFlowTab && (
+            <AgentFlow
+              key={activeProjectId}
+              project={activeProject}
+              images={savedImages}
+              libraryRequestId={librarySnapshot.requestId}
+              activeImageId={imageId}
+              onImport={importAgentFlowImage}
+              onOpenStage={openAgentFlowStage}
+              onOpenProject={() => navigateToWorkspace('project', 'projectSelect')}
+            />
+          )}
           {showAgentTools && <AgentMode preferredMask={preferredAgentMask} enterEditor={agentDiameterTab} onMeasure={openAgentDiameter} handIcon={<ToolIcon name="hand" />} key={activeProjectId} project={activeProject} images={savedImages} activeImageId={imageId} />}
           {activeGroup === 'agentTraining' && <AgentTraining key={activeProjectId} tab={activeTab} project={activeProject} projects={projects} images={savedImages} />}
-          <div style={showAgentTools || activeGroup === 'agentTraining' ? { display: 'none' } : undefined} className={`layout ${workspaceTab === 'projectTransfer' || workspaceTab === 'scribbleModelManager' || workspaceTab === 'locoModelManager' ? 'layout-wide' : ''}`}>
+          <div style={showAgentTools || activeGroup === 'agentTraining' || agentFlowTab ? { display: 'none' } : undefined} className={`layout ${workspaceTab === 'projectTransfer' || workspaceTab === 'scribbleModelManager' || workspaceTab === 'locoModelManager' ? 'layout-wide' : ''}`}>
         <aside className={`left ${workspaceTab === 'projectTransfer' || workspaceTab === 'scribbleModelManager' || workspaceTab === 'locoModelManager' ? 'hidden-panel' : ''}`} data-tour={`workspace-sidebar-${workspaceTab}`}>
           {workspaceTab === 'projectSelect' ? (
             <>
@@ -11638,7 +11932,9 @@ export default function App() {
           ) : workspaceTab === 'workbench' ? (
             <>
               {agentMaskTab ? <AgentMaskPanel key={activeProjectId + ':' + imageId} project={activeProject}
-                images={savedImages} imageId={imageId} loadImage={loadSavedImage} loading={loading.libraryLoad}
+                images={savedImages} imageId={imageId}
+                initialMaskId={flowMask?.projectId === activeProjectId && flowMask.imageId === imageId ? flowMask.maskId : ''}
+                loadImage={loadSavedImage} loading={loading.libraryLoad}
                 getScribble={currentScribbleB64} addToEditor={async b64 => {
                   const before = captureAnnotSnapshot()
                   const changed = await mergeScribbleMapFromB64(b64, true)
@@ -12273,6 +12569,7 @@ export default function App() {
                     } else {
                       setDiamAnalysisImageView(view)
                     }
+                    setFlowAnalysisProjectId('')
                     setDiamAnalysisSelectedImages({})
                     setDiamAnalysisSelectedTags([])
                     setDiamAnalysisResult(null)
@@ -12311,7 +12608,10 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-                <button onClick={() => setDiamAnalysisSelectedTags([])}>{diamAnalysisImageView === 'active' && analysisProjectId ? 'Volver a tags del proyecto' : 'Limpiar tags'}</button>
+                <button onClick={() => {
+                  setFlowAnalysisProjectId('')
+                  setDiamAnalysisSelectedTags([])
+                }}>{diamAnalysisImageView === 'active' && analysisProjectId ? 'Volver a tags del proyecto' : 'Limpiar tags'}</button>
               </section>
             </>
           ) : workspaceTab === 'diameterAnalysisHistogram' ? (
@@ -15689,7 +15989,7 @@ export default function App() {
               </div>
               <div className="settings-narrow" hidden={settingsPage !== 'Objetivos'}>
               {activeProject ? <AgentTargets key={activeProjectId} project={activeProject}
-                onSaved={(id, targets) => setProjects(items => items.map(p => p.project_id === id ? {...p, agent_targets: targets} : p))}/> : <p>Selecciona un proyecto para configurar sus objetivos.</p>}
+                onSaved={(id, targets) => setProjects(items => items?.map(p => p.project_id === id ? {...p, agent_targets: targets} : p) ?? null)}/> : <p>Selecciona un proyecto para configurar sus objetivos.</p>}
               </div>
               <div hidden={settingsPage !== 'Exportar'}><div className="settings-export">
               <section className="settings-section">
