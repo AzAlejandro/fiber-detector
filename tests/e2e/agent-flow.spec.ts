@@ -1117,3 +1117,83 @@ test('Buscar y ordenar imágenes del proyecto sin cambiar el pedido', async ({ p
   await expect(picker(page)).toHaveValue('')
   await expect(prompt).toHaveCount(0)
 })
+
+test('Buscar todas las palabras en cualquier orden', async ({ page, request }) => {
+  const current = await project(request)
+  // Un ID generado por la API también podría contener «12» y cambiar el recuento.
+  const twelve = 'Fibra Ázul 12'
+  const two = 'Fibra azul 2'
+  await page.route(/\/api\/library\/images(?:\?|$)/, route => route.fulfill({ json: {
+    ok: true,
+    payload: { items: [
+      { image_id: 'qa-fibra-alpha', image_name: twelve, project_ids: [current.id] },
+      { image_id: 'qa-fibra-beta', image_name: two, project_ids: [current.id] },
+    ] },
+  } }))
+  await enterFlow(page)
+  const search = flow(page).getByRole('searchbox', { name: 'Buscar imágenes' })
+  const count = flow(page).getByRole('status').filter({ hasText: /de \d+ imágenes/ })
+  const option = (name: string) => picker(page).getByRole('option', { name, exact: true })
+  await expect(count).toHaveText('2 de 2 imágenes')
+
+  await search.fill('12 azul')
+  await expect(count, 'Resultados para 12 azul').toHaveText('1 de 2 imágenes')
+  await expect(option(twelve)).toHaveCount(1)
+  await expect(option(two)).toHaveCount(0)
+
+  for (const query of ['azul 12', '  12   AZÚL  ']) {
+    await search.fill(query)
+    await expect(count).toHaveText('1 de 2 imágenes')
+    await expect(option(twelve)).toHaveCount(1)
+    await expect(option(two)).toHaveCount(0)
+  }
+
+  await search.fill('12 inexistente')
+  await expect(count).toHaveText('Sin coincidencias · 0 de 2 imágenes')
+  await flow(page).getByRole('button', { name: 'Limpiar búsqueda' }).click()
+  await expect(search).toHaveValue('')
+  await expect(count).toHaveText('2 de 2 imágenes')
+  await expect(option(twelve)).toHaveCount(1)
+  await expect(option(two)).toHaveCount(1)
+})
+
+test('Combinar nombre e ID conserva la selección y el pedido fuera del filtro', async ({ page, request }) => {
+  const current = await project(request)
+  const other = await request.get('/tutorial/bad-example.jpg')
+  expect(other.ok()).toBe(true)
+  const two = await seedImage(request, current.id, 'Fibra azul 2.jpg', await other.body())
+  const twelve = await seedImage(request, current.id, 'Fibra Ázul 12.png', await tutorial(request))
+  await enterFlow(page)
+  const panel = flow(page)
+  await expect(panel.getByText(`Proyecto: ${current.name}`, { exact: true })).toBeVisible()
+  const search = panel.getByRole('searchbox', { name: 'Buscar imágenes' })
+  const count = panel.getByRole('status').filter({ hasText: /de \d+ imágenes/ })
+  const select = picker(page)
+  const options = select.locator('option:not([value=""])')
+  await expect(count).toHaveText('2 de 2 imágenes')
+  await select.selectOption(twelve.id)
+  await expect(reading(page)).toHaveText(`ID: ${twelve.id}`)
+  const prompt = panel.getByRole('textbox', { name: 'Copiar pedido para el agente', exact: true })
+  const before = await prompt.inputValue()
+  expect(before).toContain(JSON.stringify(twelve.id))
+
+  await search.fill(`  ${twelve.id.toLowerCase()}   AZÚL  `)
+  await expect(count, 'Combinar ID y nombre').toHaveText('1 de 2 imágenes')
+  await expect(options).toHaveText([twelve.name])
+  await search.fill(`azul ${two.id}`)
+  await expect(count).toHaveText('1 de 2 imágenes')
+  await expect(options).toHaveText([`${twelve.name} (fuera del filtro)`, two.name])
+  await expect(select).toHaveValue(twelve.id)
+  await expect(prompt).toHaveValue(before)
+
+  await search.clear()
+  await expect(count).toHaveText('2 de 2 imágenes')
+  const order = panel.getByRole('combobox', { name: 'Ordenar imágenes' })
+  await order.selectOption('asc')
+  await expect(options).toHaveText([two.name, twelve.name])
+  await order.selectOption('desc')
+  await expect(options).toHaveText([twelve.name, two.name])
+  await expect(select).toHaveValue(twelve.id)
+  await expect(reading(page)).toHaveText(`ID: ${twelve.id}`)
+  await expect(prompt).toHaveValue(before)
+})
