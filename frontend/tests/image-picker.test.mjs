@@ -31,3 +31,30 @@ test('images without a name remain searchable and sort by ID', () => {
   const unnamed = [{ image_id: 'X10' }, { image_id: 'X2', image_name: '' }]
   assert.deepEqual(visibleImages(unnamed, 'x', 'asc'), [unnamed[1], unnamed[0]])
 })
+
+const fibers = Object.freeze([
+  { image_id: 'sample-alpha', image_name: 'Fibra Ázul 12' },
+  { image_id: 'sample-beta', image_name: 'Fibra azul 2' },
+].map(image => Object.freeze(image)))
+
+test('search matches every term in any order across an image name and ID', () => {
+  const [twelve] = fibers
+  assert.deepEqual(visibleImages(fibers, '12 azul', 'original'), [twelve])
+  assert.deepEqual(visibleImages(fibers, 'azul 12', 'original'), [twelve])
+  assert.deepEqual(visibleImages(fibers, '  12   AZÚL  ', 'original'), [twelve])
+  assert.deepEqual(visibleImages(fibers, '  ÁLPhA\tazul  ', 'original'), [twelve])
+  assert.deepEqual(visibleImages(fibers, 'azul alpha', 'original'), [twelve])
+})
+
+test('search rejects missing terms and terms found only on another image', () => {
+  assert.deepEqual(visibleImages(fibers, '12 inexistente', 'original'), [])
+  assert.deepEqual(visibleImages(fibers, '12 beta', 'original'), [])
+  assert.deepEqual(visibleImages(fibers, 'alpha beta', 'original'), [])
+})
+
+test('a number may match the ID even if the name contains a different number', () => {
+  const other = { image_id: 'IMG_ABC__508058c5d912', image_name: 'Fibra azul 2' }
+  const library = Object.freeze([fibers[0], other])
+  assert.deepEqual(visibleImages(library, '12 azul', 'asc'), [other, fibers[0]])
+  assert.deepEqual(visibleImages(library, 'azul 12', 'original'), library)
+})

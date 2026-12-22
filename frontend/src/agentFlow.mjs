@@ -175,11 +175,14 @@ const foldSearchText = text => text.trim().toLocaleLowerCase('es')
   .normalize('NFD').replace(/\p{M}/gu, '')
 
 export function visibleImages(images, query, order) {
-  const term = foldSearchText(query)
-  if (!term && order === 'original') return images
-  const matches = images.filter(({ image_id, image_name }) =>
-    !term || foldSearchText(image_name || image_id).includes(term) || foldSearchText(image_id).includes(term)
-  )
+  const words = foldSearchText(query).match(/\S+/g)
+  if (!words && order === 'original') return images
+  const matches = images.filter(({ image_id, image_name }) => {
+    if (!words) return true
+    const name = foldSearchText(image_name || '')
+    const id = foldSearchText(image_id)
+    return words.every(word => name.includes(word) || id.includes(word))
+  })
 
   if (order === 'asc' || order === 'desc') {
     const direction = order === 'asc' ? 1 : -1
